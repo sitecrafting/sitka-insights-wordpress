@@ -31,6 +31,10 @@ command -v zip >/dev/null 2>&1 || error "zip is required but not installed"
 command -v tar >/dev/null 2>&1 || error "tar is required but not installed"
 command -v composer >/dev/null 2>&1 || error "composer is required but not installed"
 
+# The GitHub release is the last step, after the tag is pushed; fail now rather
+# than leave a pushed tag with no release behind it.
+gh auth status >/dev/null 2>&1 || error "gh is not logged in to GitHub. Run 'gh auth login' first."
+
 # Check if we're in a git repository
 if !  git rev-parse --git-dir > /dev/null 2>&1; then
     error "Not in a git repository"
@@ -48,6 +52,7 @@ cd "$REPO_ROOT"
 # Check if required files exist
 [[ -f "sitka-insights.php" ]] || error "sitka-insights.php not found"
 [[ -f "composer.json" ]] || error "composer. json not found"
+[[ -f "composer.lock" ]] || error "composer.lock not found"
 
 # Request new version number
 echo ""
@@ -58,8 +63,9 @@ echo ""
 read -p "Enter new version number (e.g., 1.2.3): " VERSION
 
 # Validate version format (basic semver check)
-if ! [[ "$VERSION" =~ ^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$
- ]]; then
+SEMVER_REGEX='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(\+([0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*))?$'
+
+if ! [[ "$VERSION" =~ $SEMVER_REGEX ]]; then
     error "Invalid version format. Please use semantic versioning (e.g., 1.2.3)"
 fi
 
@@ -73,8 +79,20 @@ if [[ !  $REPLY =~ ^[Yy]$ ]]; then
 fi
 
 # Update version in sitka-insights.php
+# Must work with BSD/macOS sed, which takes the -i backup suffix as a SEPARATE
+# argument (so "sed -i -E" eats -E as the suffix and dies on \1) and has no \s
+# shorthand (so \s silently matches nothing). Writing to a temp file avoids -i
+# altogether and mirrors the composer.json step below; POSIX classes work in both
+# BSD and GNU sed.
 info "Updating version in sitka-insights.php..."
-sed -i -E "s/(^\s*\* Version:)\s*[^\r\n]*/\1 $VERSION/" sitka-insights.php
+sed -E "s/(^[[:space:]]*\*[[:space:]]*Version:)[[:space:]]*.*/\1 $VERSION/" \
+    sitka-insights.php > sitka-insights.php.tmp && mv sitka-insights.php.tmp sitka-insights.php
+
+# Confirm the header actually changed. A silently non-matching regex would leave
+# the old version in place and the script would go on to commit, tag and publish
+# a release whose plugin header disagrees with its own tag.
+grep -qE "^[[:space:]]*\*[[:space:]]*Version:[[:space:]]*$VERSION[[:space:]]*$" sitka-insights.php \
+    || error "Version header in sitka-insights.php was not updated - check the plugin header format"
 success "Updated sitka-insights.php"
 
 # Update version and dist.url in composer.json
@@ -89,9 +107,65 @@ jq --arg version "$VERSION" \
 
 success "Updated composer.json"
 
+# The version field is part of the lock's content hash; refresh it so the lock
+# stays in sync. Package versions are untouched.
+composer update --lock --no-install --no-interaction --no-progress
+
+# Archives are built before anything is committed, tagged or pushed, so a failed
+# build publishes nothing.
+mkdir -p releases
+
+# The files that make up the distributable plugin, relative to the repo root.
+# vendor/ is not listed: it is installed from composer.lock below.
+PAYLOAD=(
+    sitka-insights.php
+    wp-api.php
+    src
+    cli
+    js
+    css
+    views
+    LICENSE.txt
+    README.md
+)
+
+# Both archives must unpack to a single sitka-insights/ directory, since that is
+# the folder name WordPress expects the plugin to install under. We get that
+# prefix by staging a copy in a temp dir rather than by creating anything inside
+# the repo. The previous approach symlinked ./sitka-insights -> . and deleted it
+# only on the success path, so any failure left the link behind - and once that
+# leftover became a real directory, "ln -sfn . sitka-insights" failed outright
+# ("ln: sitka-insights/.: Operation not permitted") and broke every later run.
+STAGE=$(mktemp -d)
+trap 'rm -rf "$STAGE"' EXIT
+
+info "Staging plugin files..."
+mkdir -p "$STAGE/sitka-insights"
+cp -R "${PAYLOAD[@]}" "$STAGE/sitka-insights/"
+
+# Never copy vendor/ from the working tree: it can be stale or hold require-dev
+# packages.
+info "Installing production dependencies from composer.lock..."
+cp composer.json composer.lock "$STAGE/sitka-insights/"
+composer install --working-dir="$STAGE/sitka-insights" --no-dev --optimize-autoloader --no-interaction --no-progress
+rm "$STAGE/sitka-insights/composer.json" "$STAGE/sitka-insights/composer.lock"
+
+# Create ZIP archive
+info "Creating ZIP archive..."
+ZIP_FILE="releases/sitka-insights-$VERSION.zip"
+rm -f "$ZIP_FILE"  # zip adds to an existing archive rather than replacing it
+( cd "$STAGE" && zip -r "$REPO_ROOT/$ZIP_FILE" sitka-insights )
+success "Created $ZIP_FILE"
+
+# Create TAR.GZ archive
+info "Creating TAR.GZ archive..."
+TAR_FILE="releases/sitka-insights-$VERSION.tar.gz"
+tar -cvzf "$REPO_ROOT/$TAR_FILE" -C "$STAGE" sitka-insights
+success "Created $TAR_FILE"
+
 # Commit changes
 info "Committing changes..."
-git add sitka-insights.php composer.json
+git add sitka-insights.php composer.json composer.lock
 git commit -m "Bump version to $VERSION"
 success "Changes committed"
 
@@ -104,48 +178,6 @@ info "Pushing changes and tag to remote..."
 git push origin HEAD
 git push origin "v$VERSION"
 success "Pushed to remote"
-
-# Create releases directory if it doesn't exist
-mkdir -p releases
-ln -sfn . sitka-insights
-
-# Create ZIP archive
-info "Creating ZIP archive..."
-ZIP_FILE="releases/sitka-insights-$VERSION.zip"
-zip -r "$ZIP_FILE" \
-    sitka-insights/sitka-insights.php \
-    sitka-insights/wp-api.php \
-    sitka-insights/src \
-    sitka-insights/cli \
-    sitka-insights/js \
-    sitka-insights/css \
-    sitka-insights/vendor \
-    sitka-insights/views \
-    sitka-insights/LICENSE.txt \
-    sitka-insights/README.md
-
-success "Created $ZIP_FILE"
-
-# Create TAR.GZ archive
-info "Creating TAR.GZ archive..."
-TAR_FILE="releases/sitka-insights-$VERSION.tar.gz"
-tar -cvzf "$TAR_FILE" \
-    sitka-insights/vendor/autoload.php \
-    sitka-insights/sitka-insights.php \
-    sitka-insights/wp-api.php \
-    sitka-insights/src \
-    sitka-insights/cli \
-    sitka-insights/js \
-    sitka-insights/css \
-    sitka-insights/vendor \
-    sitka-insights/views \
-    sitka-insights/LICENSE.txt \
-    sitka-insights/README.md
-
-success "Created $TAR_FILE"
-
-# Remove hackish symlink
-rm ./sitka-insights
 
 # Ask if this is a pre-release
 read -p "Is this a pre-release? (y/N): " -n 1 -r

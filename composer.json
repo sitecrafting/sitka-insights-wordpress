@@ -10,7 +10,7 @@
   },
   "require": {
     "php": ">=7.3",
-    "sitecrafting/gearlab-tools-php": "^3.0"
+    "sitecrafting/gearlab-tools-php": "dev-swaggerhub-gearlab-tools-v4.0.0"
   },
   "require-dev": {
     "composer/installers": "^2.3",
@@ -33,9 +33,10 @@
       "johnpbloch/wordpress-core": "wp"
     }
   },
+  "version": "3.1.1",
   "dist": {
     "type": "zip",
-    "url": "https://github.com/sitecrafting/sitka-insights-wordpress/releases/download/v0.0.17b/sitka-insights-0.0.17b.zip"
+    "url": "https://github.com/sitecrafting/sitka-insights-wordpress/releases/download/v3.1.1/sitka-insights-3.1.1.zip"
   },
   "archive": {
     "exclude": [

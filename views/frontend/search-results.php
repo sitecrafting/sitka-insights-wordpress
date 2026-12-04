@@ -16,8 +16,64 @@ $spamError = $data['spam_error'] ?? null;
 $results_expired = $data['results_expired'] ?? false;
 $mitigation_type = $data['mitigation_type'] ?? null;
 
+$aiSearchOptionEnabled = get_option('sitka_search_ai_results_enabled') ?? 'disabled';
+$aiSearchHeading = get_option('sitka_ai_results_heading') ?? 'AI-Powered Search Results';
+$aiSearchGeneratedTextEnabled = get_option('sitka_search_ai_results_gen_text_enabled') ?? 'disabled';
+$showAiResults = $aiSearchOptionEnabled == "enabled"
+    && isset($response['aiResult'])
+    && !empty($response['aiResult'])
+    && $response['aiResult']['success'] == true
+    && !empty($response['aiResult']['links']);
+
 ?>
 <?= apply_filters('sitka/render', 'debug-info.php', $data) ?>
+<script>
+
+/**
+ * Get the data needed from the API response into JS variables so we can send AI Feedback via JS functions.
+ */
+  <?php
+  $ai_message = "";
+  $context = "";
+  $searchQuery = $originalQuery;
+  $queryLogId = $response['queryLogId'] ?? 0;
+
+
+  // AI generated message
+  if($showAiResults)
+  {
+      if ($aiSearchGeneratedTextEnabled === 'enabled') {
+        // set the variable if it's enabled and shown to the user
+        // -> this will help distinguish feedback between feedback on AI-suggested links and AI text with AI-suggested links.
+        $ai_message = $response['aiResult']['ai_text']; 
+      }
+      else {
+        $ai_message = "";
+      }
+
+      // context (links found by AI)
+      foreach ($response['aiResult']['links'] as $resultLink)
+      {
+        $context .= ($resultLink["url"]." ");
+      }
+
+      if (isset($response['suggestionSupersededQuery']) && $response['suggestionSupersededQuery']  && $didYouMeanOption == "enabled")
+      {
+        $searchQuery = $response['suggestionSupersededQuery'];
+      } 
+  }
+    $dashboard_uri = apply_filters('sitka/dashboard_uri',[]);
+    $dashboard_url = $dashboard_uri."/aisearchfeedback/post";
+    $siteId = get_option('sitka_site_id');
+?>
+  const sitka_ai_feedback_dashboard_url = "<?= $dashboard_url ?>";
+  const sitka_aiText = <?= json_encode($ai_message) ?>;
+  const sitka_ai_links_context = <?= json_encode($context) ?>;
+  const sitka_searchQuery = <?= json_encode($searchQuery) ?>;
+  const sitka_queryLogId = <?= json_encode($queryLogId) ?>;
+  const sitka_siteId = "<?= $siteId ?>";
+</script>
+
 <section class="sitka-search-form-container">
   <div class="container">
     <div class="global-search">
@@ -62,6 +118,34 @@ $mitigation_type = $data['mitigation_type'] ?? null;
 
       <?php endforeach; ?>
     <?php endif; ?>
+
+  </section>
+<?php } ?>
+
+<?php if ($showAiResults) { ?>
+  <section class="sitka-search-results-container sitka-ai-results">
+    <span class="sitka-beta-badge">BETA</span>
+    <h2 class="sitka-ai-results-section-headline">
+    <?= $aiSearchHeading ?>
+    </h2>
+      <?php if ($aiSearchGeneratedTextEnabled === 'enabled') {?>
+        <p class="sitka-ai-search-generated-text"> <?= $response['aiResult']['ai_text']?></p>
+      <?php }?>
+      <fieldset class="sitka-ai-search-sources">
+        <legend>Sources</legend>
+          <ul class="sitka-ai-search-links">
+          <?php foreach ($response['aiResult']['links'] as $resultLink) { ?>
+            <li>
+              <a href="<?= $resultLink["url"] ?>"><?= $resultLink["title"] ?></a>
+            </li>
+          <?php } ?>
+          </ul>
+      </fieldset>
+      
+       <?= apply_filters('sitka/render', 'ai-feedback-buttons.php', array_merge($data, [
+          'labels' => $response['aiResult']['feedback_labels'],
+          'queryLogId' => $queryLogId
+        ])) ?>
 
   </section>
 <?php } ?>

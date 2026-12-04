@@ -5,6 +5,8 @@
 /releases/
 node_modules/
 wp/
+# stale build staging dir from older versions of bin/create-release.sh
+/sitka-insights/
 
 # editor artifacts
 *.swp

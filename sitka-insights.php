@@ -6,8 +6,8 @@
  * Plugin URI: https://www.sitkainsights.com
  * Author: SiteCrafting, Inc. <hello@sitecrafting.com>
  * Author URI: https://www.sitecrafting.com/
- * Version: 0.0.17b
- * Requires PHP: 7.1
+ * Version: 3.1.1
+ * Requires PHP: >=7.1
  */
 
 // no script kiddiez
@@ -81,6 +81,18 @@ add_filter('sitka/feedback/embed_uri', function() {
   return $uri;
 });
 
+add_filter('sitka/dashboard_uri', function() {
+
+  $env  = get_option('sitka_environment');
+  $uris = [
+    'production'  => 'https://dashboard.sitkainsights.com',
+    'staging'     => 'https://stg-dashboard.sitkainsights.com',
+  ];
+  $uri  = $uris[$env] ?? $uris['production'];
+
+  return $uri;
+});
+
 
 /*
  * Add WP Admin pages (just the one page, actually 🐦)
@@ -103,6 +115,9 @@ add_action('admin_menu', function() {
       'sitka_mitigation_secret_key',
       'sitka_mitigation_project_id',
       'sitka_debug_mode',
+      'sitka_search_ai_results_enabled',
+      'sitka_ai_results_heading',
+      'sitka_search_ai_results_gen_text_enabled',
     ],
   ]);
   // Process any user updates - only if we're on the sitka-insights settings page
