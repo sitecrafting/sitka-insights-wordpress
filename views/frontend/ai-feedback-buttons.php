@@ -97,13 +97,21 @@ $queryLogId = $data['queryLogId'] ?? 0;
     }
 
     // add button listener
-    document.addEventListener('DOMContentLoaded', () => {
-    document.querySelectorAll('.sitka-btn-ai-feedback').forEach(button => {
+    // (also runs when results are loaded in place by sitka-spam-mitigation.js,
+    // after DOMContentLoaded has already fired)
+    function sitkaBindAiFeedbackButtons() {
+    document.querySelectorAll('.sitka-btn-ai-feedback:not([data-sitka-bound])').forEach(button => {
+        button.setAttribute('data-sitka-bound', '');
         button.addEventListener('click', (event) => {
             button.disabled = true;
             var ai_feedbackText = ""; // placeholder for feedback text future implementation
             sendAiSearchFeedback(button.dataset.feedbackLabelId, sitka_searchQuery, sitka_aiText, sitka_ai_links_context, sitka_queryLogId, sitka_ai_feedback_dashboard_url, sitka_siteId, ai_feedbackText);
         });
     });
-});
+    }
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', sitkaBindAiFeedbackButtons);
+    } else {
+        sitkaBindAiFeedbackButtons();
+    }
  </script>

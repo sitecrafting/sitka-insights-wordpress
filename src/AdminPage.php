@@ -102,8 +102,6 @@ class AdminPage {
       'sitka_site_id' => 'Site ID',
       'sitka_api_key' => 'API Key',
       'sitka_collection_id' => 'Engine ID',
-      'sitka_mitigation_site_key' => 'Mitigation Site Key',
-      'sitka_mitigation_secret_key' => 'Mitigation API Key / Secret',
     ];
 
     // Check if redirect is enabled and validate redirect URL
@@ -111,8 +109,17 @@ class AdminPage {
       $required_fields['sitka_search_redirect'] = 'Redirect searches to';
     }
 
+    // Spam mitigation keys are only required when a provider is selected.
+    // "Off" (the default) needs nothing, so existing sites can keep saving
+    // their settings until they set up a provider.
+    $mitigation_type = $request['sitka_mitigation_type'] ?? 'off';
+    if (in_array($mitigation_type, ['turnstile', 'recaptcha'], true)) {
+      $required_fields['sitka_mitigation_site_key'] = 'Mitigation Site Key';
+      $required_fields['sitka_mitigation_secret_key'] = 'Mitigation API Key / Secret';
+    }
+
     // Check if reCAPTCHA is selected and validate project ID
-    if (isset($request['sitka_mitigation_type']) && $request['sitka_mitigation_type'] === 'recaptcha') {
+    if ($mitigation_type === 'recaptcha') {
       $required_fields['sitka_mitigation_project_id'] = 'reCAPTCHA Project ID';
     }
 

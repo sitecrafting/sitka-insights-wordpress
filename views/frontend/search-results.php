@@ -12,9 +12,6 @@ $supersedingSuggestion = $response['supersedingSuggestion'] ?? '';
 $didYouMeanOption = get_option('sitka_search_instead_enabled') ?? 'disabled';
 $curatedResultsOption = get_option('sitka_search_curated_results_enabled') ?? 'disabled';
 $curatedResultsEnabled = $response['curatedResultsEnabled'] ?? false;
-$spamError = $data['spam_error'] ?? null;
-$results_expired = $data['results_expired'] ?? false;
-$mitigation_type = $data['mitigation_type'] ?? null;
 
 $aiSearchOptionEnabled = get_option('sitka_search_ai_results_enabled') ?? 'disabled';
 $aiSearchHeading = get_option('sitka_ai_results_heading') ?? 'AI-Powered Search Results';
@@ -66,12 +63,12 @@ $showAiResults = $aiSearchOptionEnabled == "enabled"
     $dashboard_url = $dashboard_uri."/aisearchfeedback/post";
     $siteId = get_option('sitka_site_id');
 ?>
-  const sitka_ai_feedback_dashboard_url = "<?= $dashboard_url ?>";
-  const sitka_aiText = <?= json_encode($ai_message) ?>;
-  const sitka_ai_links_context = <?= json_encode($context) ?>;
-  const sitka_searchQuery = <?= json_encode($searchQuery) ?>;
-  const sitka_queryLogId = <?= json_encode($queryLogId) ?>;
-  const sitka_siteId = "<?= $siteId ?>";
+  var sitka_ai_feedback_dashboard_url = "<?= $dashboard_url ?>";
+  var sitka_aiText = <?= json_encode($ai_message) ?>;
+  var sitka_ai_links_context = <?= json_encode($context) ?>;
+  var sitka_searchQuery = <?= json_encode($searchQuery) ?>;
+  var sitka_queryLogId = <?= json_encode($queryLogId) ?>;
+  var sitka_siteId = "<?= $siteId ?>";
 </script>
 
 <section class="sitka-search-form-container">
@@ -95,11 +92,8 @@ $showAiResults = $aiSearchOptionEnabled == "enabled"
             </p> 
           </div>
         <?php endif; ?>
-        <?php if ($mitigation_type): ?>
-          <!-- Spam mitigation widget -->
-          <?php echo do_shortcode('[sitka_spam_mitigation theme="light" size="normal"]'); ?>
-        <?php endif; ?>
         <button id="searchsubmit" type="submit" class="btn"><span>Search</span></button>
+        <?= Sitka\recaptcha_disclosure() ?>
       </form>
     </div><!-- global-search -->
   </div><!-- container -->
@@ -164,19 +158,11 @@ $showAiResults = $aiSearchOptionEnabled == "enabled"
     <?php elseif (!empty($searchQuery)) : ?>
 
       <p>
-        <?php if ($results_expired) : ?>
-          <?= apply_filters(
-            'sitka/search/results_expired_message',
-            "Your search results have expired. Please try your search again.",
-            $searchQuery
-          ) ?>
-        <?php else : ?>
-          <?= apply_filters(
-            'sitka/search/no_results_message',
-            sprintf('%s <b>%s</b>', __('No results for'), esc_attr($searchQuery)),
-            $searchQuery
-          ) ?>
-        <?php endif; ?>
+        <?= apply_filters(
+          'sitka/search/no_results_message',
+          sprintf('%s <b>%s</b>', __('No results for'), esc_attr($searchQuery)),
+          $searchQuery
+        ) ?>
       </p>
 
     <?php endif; ?>

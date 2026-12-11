@@ -60,10 +60,12 @@ add_filter('sitka/api/client', 'sitka_default_client');
 
 add_filter('sitka/api/base_uri', function() {
   $env  = get_option('sitka_environment');
+
   $uris = [
     'production' => 'https://api.sitkainsights.com',
     'staging'    => 'https://stg-api.sitkainsights.com',
   ];
+  // $env = 'staging';
 
   $uri  = $uris[$env] ?? $uris['production'];
 
@@ -76,6 +78,7 @@ add_filter('sitka/feedback/embed_uri', function() {
     'production' => 'https://dashboard.sitkainsights.com/feedback/embed',
     'staging'    => 'https://stg-dashboard.sitkainsights.com/feedback/embed',
   ];
+  // $env = 'staging';
   $uri  = $uris[$env] ?? $uris['production'];
 
   return $uri;
@@ -88,6 +91,7 @@ add_filter('sitka/dashboard_uri', function() {
     'production'  => 'https://dashboard.sitkainsights.com',
     'staging'     => 'https://stg-dashboard.sitkainsights.com',
   ];
+  // $env = 'staging';
   $uri  = $uris[$env] ?? $uris['production'];
 
   return $uri;
@@ -154,6 +158,13 @@ add_action('wp_enqueue_scripts', function() {
   if ($enqueue) {
     Sitka\enqueue_scripts();
   }
+
+  /*
+   * Add invisible spam mitigation to every search form on the site.
+   */
+  if (!is_admin()) {
+    Sitka\enqueue_spam_mitigation();
+  }
 });
 
 if (class_exists(WP_CLI::class)) {
@@ -190,114 +201,121 @@ add_action('init', function() {
   add_shortcode('sitka_search', function($atts = []) {
     global $post;
 
-    $mitigation_type = get_option('sitka_mitigation_type');
-
     // Override how search paramaters are set in shortcode context.
-    add_filter('sitka/search/query', function() {
-      return get_query_var('sitka_search');
-    });
-    add_filter('sitka/search/meta_tag', function() {
-      return get_query_var('sitka_meta_tag');
-    });
-    add_filter('sitka/search/page_num', function() {
-      return get_query_var('sitka_page_num') ?: 1;
-    });
-    add_filter('sitka/search/page_num_param', function() {
-      return 'sitka_page_num';
-    });
-    add_filter('sitka/search/literal_query', function() {
-      return  get_query_var('sitka_literal_query');
-    });
+    Sitka\use_search_params([
+      'sitka_search'        => get_query_var('sitka_search'),
+      'sitka_meta_tag'      => get_query_var('sitka_meta_tag'),
+      'sitka_page_num'      => get_query_var('sitka_page_num'),
+      'sitka_literal_query' => get_query_var('sitka_literal_query'),
+    ]);
 
     $searchQuery = apply_filters('sitka/search/query', '');
-    
-    // Verify spam mitigation if enabled
-    $mitigation_type = get_option('sitka_mitigation_type');
-    $verification_error = null;
-    
-    if (!empty($mitigation_type) && !empty($searchQuery)) {
-      // Get the token based on mitigation type
-      $token = null;
-      $results_expired = false;
+    $mitigation  = Sitka\mitigation_enabled();
 
-      if ($mitigation_type === 'turnstile') {
-        $token = $_POST['cf-turnstile-response'] ?? $_GET['cf-turnstile-response'] ?? null;
-      } elseif ($mitigation_type === 'recaptcha') {
-        $token = $_POST['g-recaptcha-response'] ?? $_GET['g-recaptcha-response'] ?? null;
+    if ($mitigation && !Sitka\has_verified_pass()) {
+      // No verified pass yet (e.g. a shared link or bookmark): never call the
+      // Sitka API here. For a query, render a shell; the JS verifies
+      // invisibly and loads the results in place.
+      if ($searchQuery !== '') {
+        Sitka\debug_log(sprintf('shortcode: no valid pass (%s), rendering pending shell for "%s"', Sitka\pass_status(), $searchQuery));
+        return Sitka\render_pending_search($post, $searchQuery);
       }
-      
-      // Verify the token
-      if (!empty($token)) {
-        $verification_result = Sitka\verify_spam_mitigation($token);
-        
-        if (!$verification_result['success']) {
-          $verification_error = $verification_result['error'] ?? 'Spam verification failed';
-          $results_expired = $verification_result['results-expired'] ?? false;
-          error_log('Sitka spam mitigation failed: ' . $verification_error);
-        }
-      } else {
-        // No token provided but mitigation is enabled
-        $verification_error = 'Security verification required';
-        error_log('Sitka spam mitigation: No token provided');
-      }
-    }
-    
-    // If verification failed, return empty results
-    if ($verification_error) {
+
+      Sitka\debug_log('shortcode: no valid pass and no query, rendering empty search page');
+
       return apply_filters('sitka/render', 'search-results.php', [
         'post'     => $post,
-        'query'    => $searchQuery,
+        'query'    => '',
         'response' => [],
-        'spam_error' => $verification_error,
-        'mitigation_type' => $mitigation_type,
-        'results_expired' => $results_expired,
       ]);
     }
 
-    try {
-      $response = Sitka\search();
-    } catch (ApiException $e) {
-      do_action('sitka/api/error/api_exception', sprintf(
-        'Sitka API error: %s',
-        $e->getMessage()
-      ));
-      $response = [];
-    } catch (InvalidArgumentException $e) {
-      do_action('sitka/api/error/invalid_client_args', sprintf(
-        'Error setting up Sitka client: %s',
-        $e->getMessage()
-      ));
-      $response = [];
-    }
+    Sitka\debug_log(sprintf(
+      'shortcode: %s, rendering results server-side for "%s"',
+      $mitigation ? 'valid pass' : 'spam mitigation off',
+      $searchQuery
+    ));
 
     return apply_filters('sitka/render', 'search-results.php', [
       'post'     => $post,
       'query'    => $searchQuery,
-      'response' => $response,
-      'mitigation_type' => $mitigation_type,
-      'results_expired' => $results_expired,
+      'response' => Sitka\search_or_empty(),
     ]);
   });
 
   /*
-   * Redirect to the configured search page
+   * Verify any spam mitigation token before the results page renders, and
+   * redirect to the configured search page.
    */
   add_action('template_redirect', function() {
-    if (!Sitka\shortcode_redirect_enabled()) {
-      return;
+    global $wp_query;
+
+    $dest         = get_option('sitka_search_redirect');
+    $isWpSearch   = $dest && Sitka\shortcode_redirect_enabled() && $wp_query->is_search();
+    $isSitkaQuery = (string) get_query_var('sitka_search') !== '';
+    $mitigation   = Sitka\mitigation_enabled();
+    $hasToken     = isset($_GET[Sitka\TOKEN_PARAM]) || isset($_POST[Sitka\TOKEN_PARAM]);
+
+    if ($mitigation && ($isWpSearch || $isSitkaQuery)) {
+      // Search pages differ per visitor (verified or not), so host page
+      // caches must never store and replay them.
+      nocache_headers();
+
+      $token = Sitka\request_token();
+
+      Sitka\debug_log(sprintf(
+        'search request (%s): token %s',
+        $isWpSearch ? '?s= header search' : 'sitka_search',
+        Sitka\truncate_token($token)
+      ));
+
+      if ($token !== '' && Sitka\has_verified_pass()) {
+        Sitka\debug_log('token not verified: request already has a valid pass');
+      } elseif ($token !== '') {
+        $result = Sitka\verify_spam_mitigation($token);
+
+        if ($result['success']) {
+          Sitka\debug_log('token verified, issuing pass');
+          Sitka\issue_verified_pass();
+        } else {
+          // Carry on without a pass: the results page will show the pending
+          // shell, whose JS retries once and then shows an error.
+          Sitka\debug_log('token rejected: ' . ($result['error'] ?? 'unknown error'));
+        }
+      }
     }
 
-    global $wp_query;
-    $dest = get_option('sitka_search_redirect');
-    if ($dest && $wp_query->is_search()) {
+    if ($isWpSearch) {
       $params = array_merge($_GET, [
         'sitka_search' => get_query_var('s')
       ]);
-      unset($params['s']);
+      unset($params['s'], $params[Sitka\TOKEN_PARAM]);
 
-      wp_redirect($dest . '?' . http_build_query($params));
+      if ($mitigation) {
+        Sitka\debug_log('redirecting header search to ' . $dest . '?' . http_build_query($params));
+      }
+
+      wp_redirect($dest . '?' . http_build_query($params), $mitigation ? 303 : 302);
       exit;
     }
+
+    if ($mitigation && $isSitkaQuery && $hasToken) {
+      // Keep single-use tokens out of the address bar, history, and links.
+      Sitka\debug_log('redirecting to clean URL ' . remove_query_arg(Sitka\TOKEN_PARAM));
+      wp_safe_redirect(remove_query_arg(Sitka\TOKEN_PARAM), 303);
+      exit;
+    }
+  });
+
+  /*
+   * Keep search results pages out of search engine indexes when spam
+   * mitigation is on, so well-behaved crawlers stop requesting them.
+   */
+  add_filter('wp_robots', function(array $robots) : array {
+    if (Sitka\mitigation_enabled() && (string) get_query_var('sitka_search') !== '') {
+      $robots['noindex'] = true;
+    }
+    return $robots;
   });
 
 
@@ -310,73 +328,5 @@ add_action('init', function() {
       'site_id'      => get_option('sitka_site_id'),
       'feedback_uri' => apply_filters('sitka/feedback/embed_uri', ''),
     ]);
-  });
-
-  /*
-   * Shortcode for rendering spam mitigation (reCAPTCHA or Turnstile)
-   */
-  add_shortcode('sitka_spam_mitigation', function($atts = []) {
-    $mitigation_type = get_option('sitka_mitigation_type');
-    $site_key = get_option('sitka_mitigation_site_key');
-    
-    if (empty($mitigation_type) || empty($site_key)) {
-      return '<!-- Spam mitigation not configured -->';
-    }
-
-    $atts = shortcode_atts([
-      'class' => 'sitka-spam-mitigation',
-      'size' => 'normal', // normal, compact, invisible (for reCAPTCHA)
-      'theme' => 'light', // light, dark
-    ], $atts);
-
-    ob_start();
-    
-    if ($mitigation_type === 'turnstile') {
-      // Cloudflare Turnstile
-      wp_enqueue_script(
-        'turnstile',
-        'https://challenges.cloudflare.com/turnstile/v0/api.js',
-        [],
-        null,
-        true
-      );
-      echo apply_filters('sitka/render', 'spam-mitigation/turnstile.php', [
-        'atts'      => $atts,
-        'site_key'  => $site_key,
-      ]);
-
-    } elseif ($mitigation_type === 'recaptcha') {
-      // Google reCAPTCHA Enterprise - use programmatic/invisible execution
-      
-      // Enqueue reCAPTCHA Enterprise API
-      wp_enqueue_script(
-        'recaptcha-enterprise-api',
-        'https://www.google.com/recaptcha/enterprise.js?render=' . urlencode($site_key),
-        [],
-        null,
-        true
-      );
-      
-      // Enqueue our custom handler
-      wp_enqueue_script(
-        'sitka-recaptcha',
-        SITKA_PLUGIN_JS_ROOT . '/recaptcha.js',
-        ['recaptcha-enterprise-api'],
-        '1.0.0',
-        true
-      );
-      
-      // Pass site key to JavaScript
-      wp_localize_script('sitka-recaptcha', 'sitkaRecaptcha', [
-        'siteKey' => $site_key,
-      ]);
-      
-      echo apply_filters('sitka/render', 'spam-mitigation/google-recaptcha.php', [
-        'atts'     => $atts,
-      ]);
-      
-    }
-    
-    return ob_get_clean();
   });
 });

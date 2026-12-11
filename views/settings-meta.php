@@ -178,11 +178,13 @@
       <label for="sitka_mitigation_type"><b>Mitigation Type</b></label>
     </div>
     <div class="sitka-field__input">
-      <select id="sitka_mitigation_type" name="sitka_mitigation_type">
-        <option value="turnstile" <?= isset($data['sitka_mitigation_type']) && $data['sitka_mitigation_type'] === 'turnstile' ? 'selected' : '' ?>>Turnstile</option>
-        <option value="recaptcha" <?= isset($data['sitka_mitigation_type']) && $data['sitka_mitigation_type'] === 'recaptcha' ? 'selected' : '' ?>>reCAPTCHA Enterprise</option>
+      <?php $mitigationType = Sitka\mitigation_type(); ?>
+      <select id="sitka_mitigation_type" name="sitka_mitigation_type" aria-describedby="sitka_mitigation_type_help">
+        <option value="off" <?= $mitigationType === 'off' ? 'selected' : '' ?>>Off</option>
+        <option value="turnstile" <?= $mitigationType === 'turnstile' ? 'selected' : '' ?>>Cloudflare Turnstile</option>
+        <option value="recaptcha" <?= $mitigationType === 'recaptcha' ? 'selected' : '' ?>>reCAPTCHA Enterprise</option>
       </select>
-      <p>Select the spam mitigation service to use for form protection.</p>
+      <p id="sitka_mitigation_type_help">Protect search from bots with an invisible check. Off (the default) runs searches without any check.</p>
     </div>
   </div>
 
@@ -198,7 +200,7 @@
           <li>Navigate to Turnstile in the sidebar</li>
           <li>Create a new site or select an existing one</li>
           <li>Copy the Site Key and Secret Key</li>
-          <li>Paste them into the fields above</li>
+          <li>Paste them into the fields below</li>
         </ol>
         <p>For more information, visit the <a href="https://developers.cloudflare.com/turnstile/" target="_blank">Turnstile documentation</a>.</p>
       </div>
@@ -246,12 +248,12 @@
     </div>
   </div>
 
-  <div class="sitka-field sitka-field--flex">
+  <div class="sitka-field sitka-field--flex sitka-field-mitigation-key">
     <div class="sitka-field__label">
       <label for="sitka_mitigation_site_key"><b>Site Key <span class="required">*</span></b></label>
     </div>
     <div class="sitka-field__input">
-      <input type="text" id="sitka_mitigation_site_key" name="sitka_mitigation_site_key" value="<?= isset($data['sitka_mitigation_site_key']) ? $data['sitka_mitigation_site_key'] : '' ?>" required>
+      <input type="text" id="sitka_mitigation_site_key" name="sitka_mitigation_site_key" value="<?= isset($data['sitka_mitigation_site_key']) ? esc_attr($data['sitka_mitigation_site_key']) : '' ?>">
       <p>For Turnstile: Site Key. For reCAPTCHA: Site Key from reCAPTCHA Enterprise.</p>
     </div>
   </div>
@@ -261,17 +263,17 @@
       <label for="sitka_mitigation_project_id"><b>Project ID <span class="required">*</span></b></label>
     </div>
     <div class="sitka-field__input">
-      <input type="text" id="sitka_mitigation_project_id" name="sitka_mitigation_project_id" value="<?= isset($data['sitka_mitigation_project_id']) ? $data['sitka_mitigation_project_id'] : '' ?>" placeholder="my-project-12345">
+      <input type="text" id="sitka_mitigation_project_id" name="sitka_mitigation_project_id" value="<?= isset($data['sitka_mitigation_project_id']) ? esc_attr($data['sitka_mitigation_project_id']) : '' ?>" placeholder="my-project-12345">
       <p>Your Google Cloud Project ID. Find it by clicking the project dropdown at the top of the Google Cloud Console. It's shown below the project name (e.g., "my-project-12345").</p>
     </div>
   </div>
 
-  <div class="sitka-field sitka-field--flex">
+  <div class="sitka-field sitka-field--flex sitka-field-mitigation-key">
     <div class="sitka-field__label">
       <label for="sitka_mitigation_secret_key"><b>API Key / Secret <span class="required">*</span></b></label>
     </div>
     <div class="sitka-field__input">
-      <input type="text" id="sitka_mitigation_secret_key" name="sitka_mitigation_secret_key" value="<?= isset($data['sitka_mitigation_secret_key']) ? $data['sitka_mitigation_secret_key'] : '' ?>" required>
+      <input type="text" id="sitka_mitigation_secret_key" name="sitka_mitigation_secret_key" value="<?= isset($data['sitka_mitigation_secret_key']) ? esc_attr($data['sitka_mitigation_secret_key']) : '' ?>">
       <p>For Turnstile: Secret Key. For reCAPTCHA: API Key from Google Cloud Console.</p>
     </div>
   </div>
@@ -323,6 +325,13 @@
       // Handle spam mitigation type change
       $('#sitka_mitigation_type').on('change', function() {
         var selectedType = $(this).val();
+        var providerSelected = selectedType === 'turnstile' || selectedType === 'recaptcha';
+
+        // Keys are only needed (and only shown) when a provider is selected.
+        // Hidden fields keep their values, so switching to Off and back
+        // doesn't lose saved keys.
+        $('.sitka-field-mitigation-key').toggle(providerSelected);
+        $('#sitka_mitigation_site_key, #sitka_mitigation_secret_key').prop('required', providerSelected);
 
         // Hide all descriptions
         $('.sitka-mitigation-description__turnstile').hide();
@@ -331,10 +340,10 @@
         // Show/hide project ID field for reCAPTCHA
         if (selectedType === 'recaptcha') {
           $('.sitka-field-recaptcha-project').show();
-          $('#sitka_mitigation_project_id').attr('required', true);
+          $('#sitka_mitigation_project_id').prop('required', true);
         } else {
           $('.sitka-field-recaptcha-project').hide();
-          $('#sitka_mitigation_project_id').attr('required', false);
+          $('#sitka_mitigation_project_id').prop('required', false);
         }
 
         // Show the appropriate description

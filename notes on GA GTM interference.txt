@@ -1,0 +1,16 @@
+notes on GA GTM interference
+Item 3: Google Tag Manager's "Check Validation"
+This is about how GTM's built-in Form Submission trigger works:
+- Check Validation off: GTM fires its tags on any submit attempt.
+- Check Validation on: GTM only fires if the submit wasn't cancelled by another script. The idea is to skip forms that failed validation.
+
+Our script cancels the first submit so it can get a token, then submits again in code. A submit made in code fires no submit event. So GTM sees one cancelled submit and then nothing, and a trigger with Check Validation on never fires. With it off, GTM fires once on the first attempt, which is fine.
+
+A second wrinkle: GTM's "Wait for Tags" option also cancels the submit and resubmits after its tags fire. That can race with ours. If GTM's resubmit wins, the search goes out without a token. It still works, through the slower in-place fallback.
+
+Fixes, best first:
+1. Track the results page, not the form. Point GA4 site search at the sitka_search URL parameter. This is the most reliable option and is unaffected by any form handling.
+2. The plugin pushes its own event. When a verified search is submitted, push dataLayer.push({event: 'sitka_search', search_term: …}). Clients then use a GTM Custom Event trigger. It's simple, clearly documented and reliable.
+3. Tell clients to turn off Check Validation and Wait for Tags on search-form triggers.
+
+Sitka itself already records every search on the API side, so the Sitka dashboard numbers aren't affected either way.

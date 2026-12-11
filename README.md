@@ -235,13 +235,15 @@ When you do this, Sitka will `require` your theme file, setting a variable calle
 
 Sitka Insights includes built-in support for spam mitigation on search forms and other forms using either **Cloudflare Turnstile** or **Google reCAPTCHA Enterprise**.
 
+Spam mitigation is **Off by default**. Sites that haven't chosen a provider, including sites upgrading from earlier versions, search exactly as before: no checks, no extra scripts, no cookies. The provider keys are only required once you pick Turnstile or reCAPTCHA.
+
 **Important:** This plugin uses reCAPTCHA Enterprise, not the deprecated reCAPTCHA v3. If you're currently using reCAPTCHA v3, you should migrate to reCAPTCHA Enterprise.
 
 #### Configuration
 
 1. Go to **Settings > Sitka Insights** in the WP Admin
 2. Scroll to the **Spam Mitigation** section
-3. Select your mitigation type (Turnstile or ReCaptcha)
+3. Change **Mitigation Type** from **Off** to Turnstile or reCAPTCHA Enterprise
 4. Enter your credentials:
    - **For Turnstile**: Site Key and Secret Key
    - **For reCAPTCHA Enterprise**: Site Key, Project ID, and API Key
@@ -286,109 +288,125 @@ The instructions for obtaining keys for each service are displayed in the admin 
 
 **Note:** The old reCAPTCHA v2/v3 from google.com/recaptcha/admin is NOT compatible with this implementation. You must use reCAPTCHA Enterprise from the Google Cloud Console.
 
-#### Using the Shortcode
+#### How search protection works
 
-To add spam mitigation to any form, use the `[sitka_spam_mitigation]` shortcode:
+Once spam mitigation is configured, **every search form on the site is protected automatically**. That includes the theme's header search box (`name="s"`) and the `[sitka_search]` results page form (`name="sitka_search"`). There is nothing to add to forms or templates, and people never see a challenge, an extra click, or a page reload.
 
-```html
-<form method="post" action="/search">
-  <input type="text" name="sitka_search" placeholder="Search...">
-  
-  <!-- Add spam mitigation widget -->
-  [sitka_spam_mitigation]
-  
-  <button type="submit">Search</button>
-</form>
-```
+1. **Before the search.** When someone focuses a search field, the plugin fetches an invisible token from Turnstile or reCAPTCHA Enterprise in the background and adds it to the form. The provider's script is only loaded at that point, so pages where nobody searches don't load it.
+2. **On submit.** The form submits normally with the token. Before the results page renders, the server verifies the token **once** and sets a signed **verification cookie** that lasts 12 hours. It then redirects to the clean results URL (`/search/?sitka_search=…`), so tokens never appear in the address bar, browser history, or shared links.
+3. **Every page load after that** (refresh, Back, pagination, "Search instead for", new searches) is rendered on the server using the cookie, with no further provider call.
+4. **Results links opened without the cookie** (a link someone shared, a bookmark, or a visit more than 12 hours later) show the search form and "Loading results…". The plugin runs the same invisible check and loads the results in place from the `sitka/v2/search` REST endpoint, again with no reload and no click.
 
-**Shortcode attributes:**
+Visitors who never pass a check (for example, scripts and bots) get no results, and **the Sitka API is never called for them**.
 
-* `class` - CSS class for the container (default: `sitka-spam-mitigation`)
-* `size` - Widget size: `normal`, `compact` (Turnstile only; reCAPTCHA Enterprise is always invisible)
-* `theme` - Visual theme: `light` or `dark` (Turnstile only; reCAPTCHA Enterprise has no visible widget)
+If a real person can't be verified (for example, their browser blocks the provider), they see a "We couldn't verify this search" message with a **Try again** button, never a misleading "No results".
 
-**Note:** reCAPTCHA Enterprise uses invisible/programmatic execution and doesn't display a widget. It automatically verifies users in the background when they submit the form.
+#### Cookies
 
-Example with attributes (for Turnstile):
+| Cookie | Purpose | Lifetime | Notes |
+|--------|---------|----------|-------|
+| `wp-sitka-verified` | Signed proof that this browser passed a spam-mitigation check | 12 hours | `HttpOnly`, `Secure`, `SameSite=Lax`, scoped to the search page's path. Tied to the browser's User-Agent. Stores no personal data and nothing on the server. |
+| `wp-sitka-verified-hint` | Holds only the verification cookie's expiry time, so the search script can skip fetching a token | 12 hours | Readable by JavaScript. Grants nothing by itself. |
 
-```
-[sitka_spam_mitigation class="my-custom-class" theme="dark" size="compact"]
-```
+Both are **strictly necessary security cookies** (bot protection for a service the visitor requested), so they don't require consent. List them in the site's cookie or privacy policy, and in any consent tool, under "Necessary".
 
-#### Automatic Search Verification
+Rotating the WordPress salts in `wp-config.php` invalidates every verification cookie at once.
 
-When spam mitigation is enabled, the Sitka search functionality automatically verifies all search requests before processing them. This happens automatically when using the `[sitka_search]` shortcode.
-
-**How it works:**
-
-1. User submits a search with the spam mitigation widget
-2. The token is automatically sent with the search request
-3. Server verifies the token before performing the search
-4. If verification fails, empty results are returned with an error message
-5. If verification succeeds, the search proceeds normally
-
-**No additional configuration required** - just add the `[sitka_spam_mitigation]` shortcode to your search form and verification happens automatically.
-
-**Error handling:**
-
-If verification fails, users will see:
-```
-Security Verification Failed: [error message]
-Please try your search again. If this problem persists, contact the site administrator.
-```
-
-The system logs all verification failures for debugging purposes.
-
-#### Verifying Tokens
-
-When processing form submissions, verify the spam mitigation token on the server side:
+**Renaming the cookies for your host.** Some hosts' edge caches only pass certain cookie names through to WordPress. Use the `sitka/spam_mitigation/cookie_name` filter (the hint cookie name is this plus `-hint`):
 
 ```php
-// For Turnstile, the token is in $_POST['cf-turnstile-response']
-// For reCAPTCHA, the token is in $_POST['g-recaptcha-response']
+// Pantheon passes custom cookies prefixed with STYXKEY_
+add_filter('sitka/spam_mitigation/cookie_name', function() {
+  return 'STYXKEY_sitka_verified';
+});
+```
 
-$mitigation_type = get_option('sitka_mitigation_type');
+Before launch, confirm on staging that both cookies reach WordPress and that the search page isn't served from cache:
 
-if ($mitigation_type === 'turnstile') {
-  $token = $_POST['cf-turnstile-response'] ?? '';
-} elseif ($mitigation_type === 'recaptcha') {
-  $token = $_POST['g-recaptcha-response'] ?? '';
-}
+* **Pantheon:** confirm which cookie prefixes reach PHP (`STYXKEY_` is the documented prefix for custom cookies).
+* **Cloudflare:** cookies aren't stripped, but sites using APO or a "Cache Everything" rule need a cache-bypass rule for the search page path.
+* **Other hosts:** check whether a page cache sits in front of WordPress and whether it strips or ignores custom cookies.
 
-// Verify the token
+#### Caching and indexing
+
+When spam mitigation is on, search requests send no-cache headers (via `nocache_headers()`) and a `noindex` robots directive. A cached copy of a verified visitor's results page must never be served to someone else, because that would bypass the check.
+
+#### Google reCAPTCHA badge
+
+By default the floating reCAPTCHA badge is hidden: it is fixed to the corner of the screen, where it can cover content and focused elements when zoomed. Google allows hiding it only if its disclosure text is shown in the user flow instead. The plugin prints that text under the results page search form. **Themes must also print it near any header search form:**
+
+```php
+<?= Sitka\recaptcha_disclosure() ?>
+```
+
+To show Google's badge instead, return `false` from the `sitka/spam_mitigation/hide_recaptcha_badge` filter.
+
+#### Analytics
+
+* **Tracking search terms in GA4:** GA4 enhanced measurement's site search only recognizes `q`, `s`, `search`, `query`, and `keyword` by default. To report Sitka searches, go to **GA4 Admin → Data streams → Enhanced measurement → Site search → Show advanced settings** and add `sitka_search` as an additional query parameter.
+* **Form submit tracking:** in most cases the submit is a normal, native submit, so `form_start` and `form_submit` are unaffected. If someone submits before the invisible token is ready (for example, an immediate Enter), the plugin briefly holds the submit and then resubmits it. In that case, Google Tag Manager "Form Submission" triggers with **Check Validation** or **Wait for Tags** turned on may not fire. Turn those options off on search-form triggers.
+
+#### Customizing
+
+| Filter | Default | Purpose |
+|--------|---------|---------|
+| `sitka/spam_mitigation/field_selector` | `[name="s"], [name="sitka_search"]` | Which form fields mark a form as a search form to protect |
+| `sitka/spam_mitigation/cookie_name` | `wp-sitka-verified` | Verification cookie name (see above) |
+| `sitka/spam_mitigation/cookie_path` | Path of the "Redirect searches to" URL | Path the verification cookie is scoped to |
+| `sitka/spam_mitigation/allowed_hostnames` | Site and home URL hosts | Hostnames a provider token may be issued for |
+| `sitka/spam_mitigation/hide_recaptcha_badge` | `true` | Hide Google's floating badge (show the disclosure instead) |
+| `sitka/spam_mitigation/recaptcha_disclosure` | Google's standard text | Disclosure markup |
+| `sitka/search/loading_message` | "Loading results…" | Text shown while results load in place |
+| `sitka/search/noscript_message` | (explanation) | Text shown when JavaScript is off |
+
+The "Loading results…" page shell is rendered from `search-pending.php`, which can be overridden from your theme like other templates. Theme overrides of `search-results.php` keep working: the in-place results are rendered from the same template.
+
+**Incompatibility:** Jetpack Instant Search takes over `name="s"` search forms when enabled, and conflicts with Sitka search.
+
+#### Score threshold (reCAPTCHA Enterprise)
+
+reCAPTCHA Enterprise scores range from 0.0 (likely a bot) to 1.0 (likely human). Searches scoring below `Sitka\RECAPTCHA_SCORE_THRESHOLD` (in `wp-api.php`) are rejected. The value is hard-coded on purpose. It starts at **0.5** and should be revisited with real production scores. Google warns that scores on staging and in the first 7 days after setup can differ from long-term production scores. Until the Google Cloud project has billing enabled, Enterprise only returns 0.1, 0.3, 0.7 and 0.9, so 0.5 passes scores of 0.7 and up. With **Debug Mode** on, every assessment's score and reasons are written to the PHP error log.
+
+#### Debugging
+
+Turn on **Debug Mode** in Settings → Sitka Insights (never leave it on in production). Then:
+
+* **Browser console:** every step is logged with a `[Sitka +Nms]` prefix:
+  * provider script loading
+  * Turnstile/reCAPTCHA execute and callbacks, including error codes
+  * token prefetch, refresh and storage (tokens are shortened)
+  * hint cookie checks
+  * which path each search submit took (verified pass, pre-fetched token, or held for a token)
+  * in-place result loading
+* **PHP error log:** lines prefixed `Sitka spam mitigation:`. They cover:
+  * pass cookie checks, with the reason when invalid: `missing`, `malformed`, `expired`, or `bad-signature` (different browser/User-Agent, tampered, or rotated salts)
+  * cookies issued
+  * token verification results, including reCAPTCHA scores
+  * redirects and REST endpoint requests
+  * Sitka API errors, with the API key redacted
+  * how long the Turnstile siteverify / reCAPTCHA assessment call and the Sitka API search call took (`responded in Nms`)
+
+  On Lando, run `lando logs -s appserver | grep "Sitka spam"` from the WordPress site's root (not this plugin's folder, which has its own `.lando.yml`), or enable `WP_DEBUG_LOG` to write them to `wp-content/debug.log`.
+* **On-page debug panel:** the search page shows the provider, the pass cookie status and expiry, the cookie path, and whether the hint cookie was sent.
+
+#### Testing keys
+
+* **Turnstile dummy keys** (always pass / always block / force a challenge): site keys `1x00000000000000000000AA`, `2x00000000000000000000AB`, and `3x00000000000000000000FF`, with secret key `1x0000000000000000000000000000000AA`. Hostname and action checks are skipped for Cloudflare's dummy secrets.
+* **reCAPTCHA Enterprise fixed-score keys:** `gcloud recaptcha keys create --web --testing-score=0.3 …`
+
+#### Verifying tokens in your own code
+
+`Sitka\verify_spam_mitigation($token)` is available for other forms. Tokens must be issued with the `search` action and for one of the allowed hostnames:
+
+```php
 $result = Sitka\verify_spam_mitigation($token);
 
 if ($result['success']) {
-  // Token is valid, process the form
-  // ...
+  // reCAPTCHA Enterprise also returns $result['score'] and $result['reasons']
 } else {
-  // Token is invalid
   $error = $result['error'] ?? 'Verification failed';
-  // Handle error...
 }
 ```
-
-For reCAPTCHA v3, you can also check the score:
-
-```php
-$result = Sitka\verify_spam_mitigation($token);
-
-if ($result['success']) {
-  $score = $result['score'] ?? 0; // 0.0 to 1.0 (higher is more human-like)
-  
-  if ($score >= 0.5) {
-    // Likely a human, process the form
-  } else {
-    // Likely a bot, reject the submission
-  }
-  
-  // You can also check the risk reasons
-  $reasons = $result['reasons'] ?? [];
-  // Reasons might include: AUTOMATION, UNEXPECTED_ENVIRONMENT, etc.
-}
-```
-
-**Note on Score Threshold:** The default threshold is 0.5 (50%). You can adjust this in the `verify_spam_mitigation()` function in `wp-api.php` based on your security requirements. Higher thresholds (e.g., 0.7) are more strict but may block some legitimate users.
 
 ### Pagination
 
