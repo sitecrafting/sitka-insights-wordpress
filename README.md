@@ -43,29 +43,19 @@ To use either feature, re-apply your customisations on top of the 3.x version of
 `search-results.php`. Overrides of `search-result.php` and `pagination.php` are
 unaffected.
 
-### `composer require` needs `minimum-stability: dev` on 3.1.x
+### Composer installs need 3.1.3 or later
 
-3.1.x depends on `sitecrafting/gearlab-tools-php` at a development branch rather
-than a tagged release, which Composer refuses under its default
-`minimum-stability` of `stable`:
+Current versions of Composer refuse every 3.x release before 3.1.3 on a project
+with the default `minimum-stability` of `stable`:
 
-```
-sitecrafting/sitka-insights-wordpress 3.1.0 requires
-sitecrafting/gearlab-tools-php dev-swaggerhub-gearlab-tools-v4.0.0 -> found
-... but it does not match your minimum-stability.
-```
+* 3.0.0 to 3.1.1 require `composer/installers` 1.x, which Composer blocks
+  because of a security advisory (PKSA-34nn-8jjm-w4x3).
+* 3.1.0 to 3.1.2 require `sitecrafting/gearlab-tools-php` at a development
+  branch rather than a tagged release.
 
-Installing from the release archive (see **Installing Manually** above) is
-unaffected, and is the recommended route. If you need the Composer install, add
-this to your root `composer.json`:
-
-```json
-"minimum-stability": "dev",
-"prefer-stable": true
-```
-
-Be aware that this lowers the stability floor for your whole project, not just
-for this plugin. Version 3.0.x installs normally and needs none of this.
+If your root `composer.json` lowers `minimum-stability` to `dev`, or requires
+`sitecrafting/gearlab-tools-php` directly, only to get an earlier 3.1.x to
+install, you can remove that when you update to 3.1.3.
 
 ### Guzzle moved from 6 to 7
 
@@ -107,6 +97,9 @@ If you are not certain which environment a site is on, check the
 * 3.1.1: Guzzle 7.15.2 or later (security fixes), a release archive without
   development tools such as PHPUnit, and a fix for a PHP warning on the search
   results page.
+* 3.1.3: installs through Composer on projects with `minimum-stability: stable`,
+  and an unreachable Sitka API now raises the same `ApiException` as any other
+  API error.
 
 Curated Results and AI Search are each gated twice: enable them under
 **Settings > Sitka Insights**, *and* have them enabled for your collection in

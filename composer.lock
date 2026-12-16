@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "c520545394f7e9d644c70a976a77ef74",
+    "content-hash": "b513d47234b524564866dfd4ce9b9c0a",
     "packages": [
         {
             "name": "composer/installers",
@@ -737,16 +737,16 @@
         },
         {
             "name": "sitecrafting/gearlab-tools-php",
-            "version": "dev-swaggerhub-gearlab-tools-v4.0.0",
+            "version": "v4.0.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/sitecrafting/gearlab-tools-php.git",
-                "reference": "11644e7f7c1f2259ede655effd038d06db304af9"
+                "reference": "70a42afbaf1d5aeeece9903682df4d393c434da2"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/sitecrafting/gearlab-tools-php/zipball/11644e7f7c1f2259ede655effd038d06db304af9",
-                "reference": "11644e7f7c1f2259ede655effd038d06db304af9",
+                "url": "https://api.github.com/repos/sitecrafting/gearlab-tools-php/zipball/70a42afbaf1d5aeeece9903682df4d393c434da2",
+                "reference": "70a42afbaf1d5aeeece9903682df4d393c434da2",
                 "shasum": ""
             },
             "require": {
@@ -786,9 +786,9 @@
             ],
             "support": {
                 "issues": "https://github.com/sitecrafting/gearlab-tools-php/issues",
-                "source": "https://github.com/sitecrafting/gearlab-tools-php/tree/swaggerhub-gearlab-tools-v4.0.0"
+                "source": "https://github.com/sitecrafting/gearlab-tools-php/tree/v4.0.0"
             },
-            "time": "2026-11-06T19:23:03+00:00"
+            "time": "2026-12-16T23:49:36+00:00"
         },
         {
             "name": "symfony/console",
@@ -3096,9 +3096,7 @@
     ],
     "aliases": [],
     "minimum-stability": "stable",
-    "stability-flags": {
-        "sitecrafting/gearlab-tools-php": 20
-    },
+    "stability-flags": {},
     "prefer-stable": false,
     "prefer-lowest": false,
     "platform": {

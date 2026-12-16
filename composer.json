@@ -5,7 +5,7 @@
   "require": {
     "php": ">=7.3",
     "composer/installers": "^2.4",
-    "sitecrafting/gearlab-tools-php": "dev-swaggerhub-gearlab-tools-v4.0.0"
+    "sitecrafting/gearlab-tools-php": "^4.0"
   },
   "version": "3.1.2",
   "dist": {
